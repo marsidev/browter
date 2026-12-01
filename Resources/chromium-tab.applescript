@@ -1,3 +1,4 @@
+-- Template script: Browter substitutes __BUNDLE_ID__ with a validated Chromium bundle ID.
 on run argv
     set targetURL to item 1 of argv
     set savedID to item 2 of argv
@@ -6,7 +7,7 @@ on run argv
     else
         set hintList to {}
     end if
-    tell application "Google Chrome"
+    tell application id "__BUNDLE_ID__"
         set bestWindow to missing value
         if savedID is not "" then
             try

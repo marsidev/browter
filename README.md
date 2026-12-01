@@ -6,7 +6,7 @@ Lightweight, background-only macOS app that acts as your default browser and rou
 
 - **Instant native handoff:** written in Swift with zero external dependencies.
 - **Per-browser and per-profile routing:** supports Chromium profiles (`--profile-directory`) and Firefox/Zen profiles (`-P`).
-- **Fast Chrome tab reuse:** when Google Chrome is already running with a matching profile window, adds a tab via AppleScript (`chromium-tab.applescript`) instead of spawning a new Chrome process.
+- **Fast Chromium tab reuse:** when a Chromium browser (Chrome, Brave, Edge, Vivaldi) is already running with a matching profile window, adds a tab via AppleScript (`chromium-tab.applescript`) instead of spawning a new browser process.
 - **Hot-reloading JSON config:** edit `~/.config/browter/config.json` and the next click picks it up automatically.
 - **SafeLinks-aware:** unwraps Microsoft Teams and Outlook safe-links to choose the right browser while still opening the original wrapper URL so the security check runs.
 - **`.webloc` support:** extracts the destination URL from macOS `.webloc` files before routing.
@@ -76,6 +76,7 @@ Example `~/.config/browter/config.json` (includes `$schema` for autocompletion a
 ### Fields
 
 - **`fallback`** (optional, default `"com.apple.Safari"`): browser for unmatched URLs. Accepts a bundle ID (e.g. `"com.brave.Browser"`), an app name (`"Brave Browser"`), or a full `.app` path.
+- **`fallbackProfile`** (optional): profile name for the fallback browser (e.g. `"Default"` for Chromium or a Firefox/Zen profile name).
 - **`unwrapSafeLinks`** (optional, default `true`): inspect the destination URL inside Microsoft Teams/Outlook safe-links for routing, then open the original wrapper URL.
 - **`routes`**: evaluated top-to-bottom; first match wins.
   - **`browser`** (required): bundle ID, app name, or `.app` path.
@@ -86,8 +87,8 @@ Example `~/.config/browter/config.json` (includes `$schema` for autocompletion a
     - `".microsoft"` - any host ending in `.microsoft`
     - `"github.com/acme"` - host + path prefix
   - **`patterns`** (optional): case-insensitive regular expressions matched against the full URL.
-  - **`hints`** (optional): tab-URL substrings used by AppleScript to find an existing Chrome profile window. Auto-derived from `domains` when omitted.
-  - **`useAppleScript`** (optional, default `true`): set to `false` to always pass `--profile-directory` directly to Chrome instead of using AppleScript.
+  - **`hints`** (optional): tab-URL substrings used by AppleScript to find an existing Chromium profile window. Auto-derived from `domains` when omitted.
+  - **`useAppleScript`** (optional, default `true`): set to `false` to always pass `--profile-directory` directly to Chromium browsers instead of using AppleScript.
 
 Override the config path with `BROWTER_CONFIG=/path/to/config.json` or `defaults write dev.marsidev.browter configPath /path/to/config.json`.
 

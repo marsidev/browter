@@ -22,6 +22,11 @@
         "company.thebrowser.Browser"
       ]
     },
+    "fallbackProfile": {
+      "type": "string",
+      "description": "Optional browser profile for unmatched URLs. For Chromium browsers this is the profile directory name (e.g. 'Default', 'Profile 1'); for Firefox/Zen it is the profile name.",
+      "examples": ["Default", "Profile 1"]
+    },
     "unwrapSafeLinks": {
       "type": "boolean",
       "default": true,
@@ -73,7 +78,7 @@
           },
           "hints": {
             "type": "array",
-            "description": "Optional tab-URL substrings used by AppleScript to find an existing Google Chrome window for this profile. Auto-derived from 'domains' when omitted.",
+            "description": "Optional tab-URL substrings used by AppleScript to find an existing Chromium browser window for this profile. Auto-derived from 'domains' when omitted.",
             "items": {
               "type": "string",
               "minLength": 1
@@ -82,7 +87,7 @@
           "useAppleScript": {
             "type": "boolean",
             "default": true,
-            "description": "When true (default), adds tabs to an already-running Google Chrome window via AppleScript before falling back to spawning Chrome."
+            "description": "When true (default), adds tabs to an already-running Chromium browser window via AppleScript before falling back to spawning the browser."
           }
         }
       }

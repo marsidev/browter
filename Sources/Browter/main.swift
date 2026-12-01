@@ -49,28 +49,35 @@ enum BrowserFamily {
     case firefox
     case other
 
+    private static let scriptableChromiumIDs: Set<String> = [
+        "com.google.chrome",
+        "com.google.chrome.beta",
+        "com.google.chrome.canary",
+        "com.google.chrome.dev",
+        "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.vivaldi.vivaldi",
+        "org.chromium.chromium",
+        "com.operasoftware.opera",
+    ]
+
     static func detect(bundleID: String?) -> BrowserFamily {
         guard let id = bundleID?.lowercased() else { return .other }
-        let chromiumIDs: Set<String> = [
-            "com.google.chrome",
-            "com.google.chrome.beta",
-            "com.google.chrome.canary",
-            "com.google.chrome.dev",
-            "com.brave.browser",
-            "com.brave.browser.beta",
-            "com.brave.browser.nightly",
-            "com.microsoft.edgemac",
-            "com.microsoft.edgemac.beta",
-            "com.vivaldi.vivaldi",
-            "org.chromium.chromium",
-            "com.operasoftware.opera",
-            "company.thebrowser.browser",
-        ]
-        if chromiumIDs.contains(id) { return .chromium }
+        if scriptableChromiumIDs.contains(id) || id == "company.thebrowser.browser" {
+            return .chromium
+        }
         if id.hasPrefix("org.mozilla.firefox") || id == "app.zen-browser.zen" || id == "org.mozilla.librewolf" {
             return .firefox
         }
         return .other
+    }
+
+    static func supportsChromiumAppleScript(bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return scriptableChromiumIDs.contains(id)
     }
 }
 
@@ -189,8 +196,6 @@ func discoverBrowserProfiles() -> [(browser: String, bundleID: String, profiles:
 // MARK: - Route Coordinator
 
 final class RouteCoordinator: @unchecked Sendable {
-    static let chromeBundleID = "com.google.Chrome"
-
     private let configPath: String
     private let debug: Bool
     private let routeQueue = DispatchQueue(label: "dev.marsidev.browter.route", qos: .userInitiated)
@@ -198,6 +203,7 @@ final class RouteCoordinator: @unchecked Sendable {
     private let isoFormatter = ISO8601DateFormatter()
 
     private var compiledRouter: CompiledRouter
+    private var configResolvedPath: String?
     private var configModDate: Date?
     private var windowIDs: [String: String] = [:]
 
@@ -210,9 +216,10 @@ final class RouteCoordinator: @unchecked Sendable {
     }
 
     func clearCachedWindows(forBundleID bundleID: String) {
-        guard bundleID == Self.chromeBundleID else { return }
+        guard BrowserFamily.supportsChromiumAppleScript(bundleID: bundleID) else { return }
+        let prefix = bundleID.lowercased() + "|"
         routeQueue.async {
-            self.windowIDs.removeAll()
+            self.windowIDs = self.windowIDs.filter { !$0.key.hasPrefix(prefix) }
         }
     }
 
@@ -238,14 +245,16 @@ final class RouteCoordinator: @unchecked Sendable {
     }
 
     private func reloadConfigIfNeeded(force: Bool = false) {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: configPath)
+        let resolvedPath = URL(fileURLWithPath: configPath).resolvingSymlinksInPath().path
+        let attrs = try? FileManager.default.attributesOfItem(atPath: resolvedPath)
         let modDate = attrs?[.modificationDate] as? Date
 
-        if !force && modDate == configModDate {
+        if !force && resolvedPath == configResolvedPath && modDate == configModDate {
             return
         }
 
-        guard FileManager.default.fileExists(atPath: configPath) else {
+        guard FileManager.default.fileExists(atPath: resolvedPath) else {
+            configResolvedPath = nil
             configModDate = nil
             compiledRouter = CompiledRouter(config: BrowterConfig())
             if force {
@@ -255,12 +264,13 @@ final class RouteCoordinator: @unchecked Sendable {
         }
 
         do {
-            let loaded = try BrowterConfig.load(from: configPath)
+            let loaded = try BrowterConfig.load(from: resolvedPath)
             let router = CompiledRouter(config: loaded)
             for warning in router.warnings {
                 NSLog("Browter: \(warning)")
             }
             self.compiledRouter = router
+            self.configResolvedPath = resolvedPath
             self.configModDate = modDate
             self.windowIDs.removeAll()
             if debug {
@@ -280,18 +290,19 @@ final class RouteCoordinator: @unchecked Sendable {
         case .route(let route, let matchURL):
             guard let app = resolveApplication(for: route.browser) else {
                 NSLog("Browter: browser '\(route.browser)' not found; falling back")
-                openFallback(url, matchURL: matchURL, start: start)
+                openFallback(url, raw: raw, matchURL: matchURL, start: start)
                 return
             }
 
             if let profile = route.profile, !profile.isEmpty {
                 let family = BrowserFamily.detect(bundleID: app.bundleID)
-                if app.bundleID == Self.chromeBundleID,
+                if let bundleID = app.bundleID,
+                   BrowserFamily.supportsChromiumAppleScript(bundleID: bundleID),
                    route.useAppleScript,
                    !route.hints.isEmpty,
-                   !NSRunningApplication.runningApplications(withBundleIdentifier: Self.chromeBundleID).isEmpty,
-                   openViaAppleScript(raw, profile: profile, hints: route.hints) {
-                    log(start, "applescript[\(profile)]", matchURL)
+                   !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty,
+                   openViaAppleScript(raw, bundleID: bundleID, profile: profile, hints: route.hints) {
+                    log(start, "applescript(\(bundleID))[\(profile)]", matchURL)
                     return
                 }
                 let how = openWithProfile(raw, app: app, family: family, profile: profile)
@@ -302,20 +313,29 @@ final class RouteCoordinator: @unchecked Sendable {
             openWithWorkspace(url, app: app)
             log(start, route.browser, matchURL)
 
-        case .fallback(_, let matchURL):
-            openFallback(url, matchURL: matchURL, start: start)
+        case .fallback(_, _, let matchURL):
+            openFallback(url, raw: raw, matchURL: matchURL, start: start)
         }
     }
 
-    private func openFallback(_ url: URL, matchURL: String, start: UInt64) {
-        let app = resolveApplication(for: compiledRouter.config.fallback)
-            ?? resolveApplication(for: BrowterConfig.defaultFallback)
-        guard let app else {
+    private func openFallback(_ url: URL, raw: String, matchURL: String, start: UInt64) {
+        if let app = resolveApplication(for: compiledRouter.config.fallback) {
+            if let profile = compiledRouter.config.fallbackProfile, !profile.isEmpty {
+                let family = BrowserFamily.detect(bundleID: app.bundleID)
+                let how = openWithProfile(raw, app: app, family: family, profile: profile)
+                log(start, "fallback(\(app.bundleID ?? app.url.lastPathComponent)[\(profile)]) \(how)", matchURL)
+                return
+            }
+            openWithWorkspace(url, app: app)
+            log(start, "fallback(\(app.bundleID ?? app.url.lastPathComponent))", matchURL)
+            return
+        }
+        guard let defaultApp = resolveApplication(for: BrowterConfig.defaultFallback) else {
             NSLog("Browter: neither fallback '\(compiledRouter.config.fallback)' nor Safari could be resolved")
             return
         }
-        openWithWorkspace(url, app: app)
-        log(start, "fallback(\(app.bundleID ?? app.url.lastPathComponent))", matchURL)
+        openWithWorkspace(url, app: defaultApp)
+        log(start, "fallback(\(defaultApp.bundleID ?? defaultApp.url.lastPathComponent))", matchURL)
     }
 
     private func openWithWorkspace(_ url: URL, app: ResolvedApp) {
@@ -328,17 +348,24 @@ final class RouteCoordinator: @unchecked Sendable {
         }
     }
 
-    /// Adds the URL as a tab in Google Chrome's existing profile window via chromium-tab.applescript.
-    /// Returns false when Chrome has no matching window or Automation permission is not granted.
-    private func openViaAppleScript(_ url: String, profile: String, hints: [String]) -> Bool {
-        guard let script = Bundle.main.path(forResource: "chromium-tab", ofType: "applescript") else {
+    /// Adds the URL as a tab in a Chromium browser's existing profile window via chromium-tab.applescript.
+    /// Returns false when the browser has no matching window or Automation permission is not granted.
+    private func openViaAppleScript(_ url: String, bundleID: String, profile: String, hints: [String]) -> Bool {
+        guard BrowserFamily.supportsChromiumAppleScript(bundleID: bundleID),
+              let scriptPath = appBundle().path(forResource: "chromium-tab", ofType: "applescript"),
+              let template = try? String(contentsOfFile: scriptPath, encoding: .utf8) else {
             return false
         }
+        let scriptSource = template.replacingOccurrences(of: "__BUNDLE_ID__", with: bundleID)
+        let cacheKey = "\(bundleID.lowercased())|\(profile)"
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = [script, url, windowIDs[profile] ?? ""] + hints
+        process.arguments = ["-", url, windowIDs[cacheKey] ?? ""] + hints
+        let inputPipe = Pipe()
         let out = Pipe()
         let err = Pipe()
+        process.standardInput = inputPipe
         process.standardOutput = out
         process.standardError = err
 
@@ -352,8 +379,13 @@ final class RouteCoordinator: @unchecked Sendable {
             return false
         }
 
+        if let scriptData = scriptSource.data(using: .utf8) {
+            try? inputPipe.fileHandleForWriting.write(contentsOf: scriptData)
+        }
+        try? inputPipe.fileHandleForWriting.close()
+
         // The first call can show the Automation permission dialog; 10s allows answering it,
-        // and the caller falls back to spawning Chrome if it times out.
+        // and the caller falls back to spawning the browser if it times out.
         if done.wait(timeout: .now() + 10) == .timedOut {
             process.terminate()
             return false
@@ -364,13 +396,13 @@ final class RouteCoordinator: @unchecked Sendable {
         if process.terminationStatus == 0, text.hasPrefix("ok ") {
             let parts = text.split(separator: " ")
             if parts.count >= 2 {
-                windowIDs[profile] = String(parts[1])
+                windowIDs[cacheKey] = String(parts[1])
             }
             return true
         }
         if debug {
             let errText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            NSLog("Browter: AppleScript fallback status=\(process.terminationStatus) out=\(text) err=\(errText)")
+            NSLog("Browter: AppleScript fallback (\(bundleID)) status=\(process.terminationStatus) out=\(text) err=\(errText)")
         }
         return false
     }
@@ -533,6 +565,8 @@ func printHelp(configPath: String) {
 
 func runCLI(args: [String], configPath: String) -> Int32? {
     guard let first = args.first else { return nil }
+    // macOS Launch Services passes -psn_* when launching GUI apps on some versions.
+    if first.hasPrefix("-psn_") { return nil }
     let rest = Array(args.dropFirst())
 
     switch first {
@@ -573,8 +607,9 @@ func runCLI(args: [String], configPath: String) -> Int32? {
         }
         do {
             let config = try BrowterConfig.load(from: configPath)
+            let fallbackProf = config.fallbackProfile.map { " [\($0)]" } ?? ""
             print("Config: \(configPath)")
-            print("Fallback: \(config.fallback)")
+            print("Fallback: \(config.fallback)\(fallbackProf)")
             print("Unwrap SafeLinks: \(config.unwrapSafeLinks)")
             if config.routes.isEmpty {
                 print("Routes: (none)")
@@ -700,8 +735,8 @@ func runCLI(args: [String], configPath: String) -> Int32? {
             ?? ProcessInfo.processInfo.environment["EDITOR"]
         let process = Process()
         if let editor, !editor.isEmpty {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = [editor, configPath]
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", "\(editor) \"$1\"", "sh", configPath]
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             process.arguments = ["-t", configPath]
@@ -723,19 +758,26 @@ func runCLI(args: [String], configPath: String) -> Int32? {
         do {
             let config = try BrowterConfig.load(from: configPath)
             let router = CompiledRouter(config: config)
-            print("Config OK: \(configPath)")
-            print("  fallback: \(config.fallback) -> \(resolveApplication(for: config.fallback)?.url.path ?? "NOT FOUND")")
+            var hasErrors = !router.warnings.isEmpty
+
+            let fallbackResolved = resolveApplication(for: config.fallback)?.url.path
+            if fallbackResolved == nil { hasErrors = true }
+            let fallbackProf = config.fallbackProfile.map { " [\($0)]" } ?? ""
+
+            print("Config: \(configPath)")
+            print("  fallback: \(config.fallback)\(fallbackProf) -> \(fallbackResolved ?? "NOT FOUND")")
             print("  unwrapSafeLinks: \(config.unwrapSafeLinks)")
             print("  routes: \(router.routes.count)")
             for route in router.routes {
-                let resolved = resolveApplication(for: route.browser)?.url.path ?? "NOT FOUND"
+                let resolved = resolveApplication(for: route.browser)?.url.path
+                if resolved == nil { hasErrors = true }
                 let prof = route.profile.map { " [\($0)]" } ?? ""
-                print("    [\(route.index)] \(route.browser)\(prof) -> \(resolved) (\(route.regexes.count) rules, \(route.hints.count) hints)")
+                print("    [\(route.index)] \(route.browser)\(prof) -> \(resolved ?? "NOT FOUND") (\(route.regexes.count) rules, \(route.hints.count) hints)")
             }
             for warning in router.warnings {
                 fputs("warning: \(warning)\n", stderr)
             }
-            return router.warnings.isEmpty ? 0 : 1
+            return hasErrors ? 1 : 0
         } catch {
             fputs("error: \(error.localizedDescription)\n", stderr)
             return 1
@@ -756,13 +798,15 @@ func runCLI(args: [String], configPath: String) -> Int32? {
         case .route(let route, _):
             let prof = route.profile.map { " profile=\($0)" } ?? ""
             print("match: route[\(route.index)] browser=\(route.browser)\(prof)")
-        case .fallback(let browser, _):
-            print("match: fallback browser=\(browser)")
+        case .fallback(let browser, let profile, _):
+            let prof = profile.map { " profile=\($0)" } ?? ""
+            print("match: fallback browser=\(browser)\(prof)")
         }
         return 0
 
     default:
-        return nil
+        fputs("error: unknown command '\(first)' (run 'browter help')\n", stderr)
+        return 2
     }
 }
 

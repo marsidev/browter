@@ -215,10 +215,38 @@ struct BrowterCoreTests {
         let original = BrowterConfig(
             schema: BrowterConfig.defaultSchemaURL,
             fallback: "com.brave.Browser",
+            fallbackProfile: "Default",
             routes: [RouteConfig(browser: "com.google.Chrome", profile: "Profile 1", domains: ["example.com"])]
         )
         try original.save(to: tmp.path)
         let loaded = try BrowterConfig.load(from: tmp.path)
         #expect(loaded == original)
+    }
+
+    @Test("Fallback profile is returned on unmatched URLs and empty string normalizes to nil")
+    func fallbackProfileRouting() throws {
+        let json = """
+        {
+          "fallback": "com.google.Chrome",
+          "fallbackProfile": "Default",
+          "routes": [
+            { "browser": "com.google.Chrome", "profile": "Profile 1", "domains": ["github.com/acme"] }
+          ]
+        }
+        """
+        let config = try JSONDecoder().decode(BrowterConfig.self, from: Data(json.utf8))
+        let router = CompiledRouter(config: config)
+
+        let personal = router.decide(rawURL: "https://example.com")
+        #expect(personal.browser == "com.google.Chrome")
+        #expect(personal.profile == "Default")
+
+        let work = router.decide(rawURL: "https://github.com/acme/repo")
+        #expect(work.browser == "com.google.Chrome")
+        #expect(work.profile == "Profile 1")
+
+        let emptyJson = #"{"fallback": "com.google.Chrome", "fallbackProfile": ""}"#
+        let emptyConfig = try JSONDecoder().decode(BrowterConfig.self, from: Data(emptyJson.utf8))
+        #expect(emptyConfig.fallbackProfile == nil)
     }
 }

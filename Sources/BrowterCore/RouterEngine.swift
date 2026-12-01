@@ -16,25 +16,25 @@ public struct CompiledRoute: @unchecked Sendable {
 
 public enum RouteDecision: Sendable {
     case route(CompiledRoute, matchURL: String)
-    case fallback(browser: String, matchURL: String)
+    case fallback(browser: String, profile: String?, matchURL: String)
 
     public var browser: String {
         switch self {
         case .route(let r, _): return r.browser
-        case .fallback(let b, _): return b
+        case .fallback(let b, _, _): return b
         }
     }
 
     public var profile: String? {
         switch self {
         case .route(let r, _): return r.profile
-        case .fallback: return nil
+        case .fallback(_, let p, _): return p
         }
     }
 
     public var matchURL: String {
         switch self {
-        case .route(_, let url), .fallback(_, let url): return url
+        case .route(_, let url), .fallback(_, _, let url): return url
         }
     }
 }
@@ -89,7 +89,7 @@ public struct CompiledRouter: Sendable {
         for route in routes where route.matches(target) {
             return .route(route, matchURL: target)
         }
-        return .fallback(browser: config.fallback, matchURL: target)
+        return .fallback(browser: config.fallback, profile: config.fallbackProfile, matchURL: target)
     }
 }
 

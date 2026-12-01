@@ -3,6 +3,7 @@ import Foundation
 public struct BrowterConfig: Codable, Equatable, Sendable {
     public var schema: String?
     public var fallback: String
+    public var fallbackProfile: String?
     public var unwrapSafeLinks: Bool
     public var routes: [RouteConfig]
 
@@ -12,24 +13,28 @@ public struct BrowterConfig: Codable, Equatable, Sendable {
     public init(
         schema: String? = nil,
         fallback: String = BrowterConfig.defaultFallback,
+        fallbackProfile: String? = nil,
         unwrapSafeLinks: Bool = true,
         routes: [RouteConfig] = []
     ) {
         self.schema = schema
         self.fallback = fallback
+        self.fallbackProfile = fallbackProfile?.isEmpty == true ? nil : fallbackProfile
         self.unwrapSafeLinks = unwrapSafeLinks
         self.routes = routes
     }
 
     enum CodingKeys: String, CodingKey {
         case schema = "$schema"
-        case fallback, unwrapSafeLinks, routes
+        case fallback, fallbackProfile, unwrapSafeLinks, routes
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.schema = try container.decodeIfPresent(String.self, forKey: .schema)
         self.fallback = try container.decodeIfPresent(String.self, forKey: .fallback) ?? BrowterConfig.defaultFallback
+        let rawProfile = try container.decodeIfPresent(String.self, forKey: .fallbackProfile)
+        self.fallbackProfile = rawProfile?.isEmpty == true ? nil : rawProfile
         self.unwrapSafeLinks = try container.decodeIfPresent(Bool.self, forKey: .unwrapSafeLinks) ?? true
         self.routes = try container.decodeIfPresent([RouteConfig].self, forKey: .routes) ?? []
     }
